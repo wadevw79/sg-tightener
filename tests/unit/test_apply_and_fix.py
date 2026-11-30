@@ -253,3 +253,27 @@ def test_fix_offers_the_other_groups_it_was_refused_on_in_the_same_request():
     assert 'id="fixAlso" checked' in page and "the group${xs.length === 1 ? \"\" : \"s\"} on the other interfaces" in page
     i = page.index("function wireFix")
     assert '$("fixAlso")?.checked' in page[i:i + 1500] and "new Set(gs)" in page[i:i + 1500]
+
+
+class _AssetEc2:
+    """Two instances behind two interfaces; DescribeInstances fails any call that names i-bad."""
+
+    def get_paginator(self, name):
+        enis = [{"NetworkInterfaceId": f"eni-{i}", "InterfaceType": "interface", "Groups": [],
+                 "Attachment": {"InstanceId": f"i-{i}"}} for i in ("good", "bad")]  # fmt: skip
+        return type("P", (), {"paginate": lambda self: [{"NetworkInterfaces": enis}]})()
+
+    def describe_instances(self, InstanceIds):
+        if "i-bad" in InstanceIds:
+            raise RuntimeError("UnauthorizedOperation")
+        return {"Reservations": [{"Instances": [{"InstanceId": i, "Tags": [{"Key": "aws:autoscaling:groupName",
+                                                                              "Value": "web"}]}]} for i in InstanceIds]}  # fmt: skip
+
+
+def test_unread_auto_scaling_membership_is_refused_not_assumed_absent():
+    import sg_assets
+
+    got = {a["eni"]: a for a in sg_assets.describe_assets(_AssetEc2())}
+    assert got["eni-good"]["asg"] == "web", "the failed batch is retried one id at a time"
+    assert got["eni-bad"]["asg_unknown"] is True and not got["eni-good"].get("asg_unknown")
+    assert "auto scaling membership could not be read" in sg_assets.why_not_alone(got["eni-bad"])

@@ -41,16 +41,27 @@ def describe_assets(ec2) -> list[dict]:
         enis += page.get("NetworkInterfaces", [])
     instances = sorted({(e.get("Attachment") or {}).get("InstanceId") for e in enis} - {None, ""})
     asg: dict[str, str] = {}
+    unknown: set[str] = set()
+
+    def read(ids: list[str]) -> None:
+        for res in ec2.describe_instances(InstanceIds=ids).get("Reservations", []):
+            for inst in res.get("Instances", []):
+                tags = {t["Key"]: t["Value"] for t in inst.get("Tags") or []}
+                asg[inst["InstanceId"]] = (tags.get("aws:autoscaling:groupName")
+                                           or ("eks:" + tags["eks:cluster-name"] if tags.get("eks:cluster-name") else ""))  # fmt: skip
+
     for i in range(0, len(instances), 100):
         try:
-            for res in ec2.describe_instances(InstanceIds=instances[i:i + 100]).get("Reservations", []):
-                for inst in res.get("Instances", []):
-                    tags = {t["Key"]: t["Value"] for t in inst.get("Tags") or []}
-                    asg[inst["InstanceId"]] = (tags.get("aws:autoscaling:groupName")
-                                               or ("eks:" + tags["eks:cluster-name"] if tags.get("eks:cluster-name") else ""))  # fmt: skip
-        except Exception as exc:  # noqa: BLE001 - without it no asset is known to be auto scaled: say so
-            LOG.warning("could not read the instances (auto scaling membership unknown): %s", exc)
-    return [asset_of(e, asg) for e in enis]
+            read(instances[i:i + 100])
+        except Exception:  # noqa: BLE001 - one bad id fails the batch: retry one at a time
+            for one in instances[i:i + 100]:
+                try:
+                    read([one])
+                except Exception as exc:  # noqa: BLE001 - unknown membership is refused by why_not_alone
+                    unknown.add(one)
+                    LOG.warning("could not read instance %s (auto scaling membership unknown): %s", one, exc)
+    return [{**asset_of(e, asg), "asg_unknown": True} if (e.get("Attachment") or {}).get("InstanceId") in unknown
+            else asset_of(e, asg) for e in enis]  # fmt: skip
 
 
 def asset_of(e: dict, asg: dict) -> dict:
@@ -70,6 +81,8 @@ def why_not_alone(a: dict) -> str:
     d = a.get("description", "")
     if a.get("asg", "").startswith("eks:") or d.startswith("aws-K8S") or "eks" in a.get("kind", ""):
         return "it is an EKS node or pod interface: replaced nodes come up with the node group's groups"
+    if a.get("asg_unknown"):
+        return "its auto scaling membership could not be read (DescribeInstances failed): try again later"
     if a.get("asg"):
         return (f"it is in auto scaling group {a['asg']}: a new instance comes up with the launch template's groups. "
                 f"Tighten those groups (every instance inherits it), or change the launch template")  # fmt: skip
