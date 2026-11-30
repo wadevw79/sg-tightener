@@ -166,3 +166,13 @@ def test_one_regions_failure_does_not_stop_the_push(tmp_path, monkeypatch):
     res = sg_review.push_hub(Sess(), acct, fs)
     assert res["sent"] == 1 and res["failed"] == 1
     assert any("eu-west-1" in e and "AccessDenied" in e for e in res["errors"])
+
+
+def test_an_optional_stage_error_does_not_stop_archiving(tmp_path):
+    # optional stages (reachability, PrivateLink) failing must not keep resolved findings open forever
+    state, sess = str(tmp_path / "s.json"), FakeSession()
+    sg_ou_report.send_to_securityhub([_row()], {ACCT: sess}, state, [REGION])
+    sess.calls.clear()
+    errors = [{"account_id": ACCT, "region": REGION, "stage": "privatelink-services", "error": "e", "optional": True}]
+    sg_ou_report.send_to_securityhub([], {ACCT: sess}, state, [REGION], errors)
+    assert _states(sess) == ["ARCHIVED"]
