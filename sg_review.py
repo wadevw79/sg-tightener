@@ -3939,14 +3939,16 @@ def _egress_items(region, gid, g, mine, enis, groups, egress_seen, lab) -> list[
     rules = []
     for (proto, port), dsts in sorted(seen.items(), key=lambda kv: (str(kv[0][0]), kv[0][1])):
         pub = [d for d in dsts if _ip(d) is not None and not any(a <= _ip(d) <= b for a, b in PRIVATE)]
+        pf = tighten_prefs()
+        # IPv6 destinations are kept too: the open ::/0 rule is revoked below (as egress_summary does)
+        v6 = sorted(f"{d}/128" for d in dsts if _addr6(d) is not None)[:pf["out_rules"]]
         if port in (80, 443) and len(pub) > 10:
-            rules.append((proto, port, ["0.0.0.0/0"], f"{len(pub)} internet destinations"))
+            rules.append((proto, port, ["0.0.0.0/0", *v6], f"{len(pub)} internet destinations"))
             continue
         v4 = sorted(d for d in dsts if _ip(d) is not None)
-        if not v4:
+        if not v4 and not v6:
             continue
-        pf = tighten_prefs()
-        cidrs = sg_tightener.collapse_ips_to_cidrs(v4, pf["out_rules"], pf["tolerance"])
+        cidrs = (sg_tightener.collapse_ips_to_cidrs(v4, pf["out_rules"], pf["tolerance"]) if v4 else []) + v6
         rules.append((proto, port, cidrs, f"{len(dsts)} destination(s)"))
     if not rules:
         return out

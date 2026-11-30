@@ -250,3 +250,15 @@ def test_ssh_behind_an_acl_denying_ssh_stays_latent():
     perm = {"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}
     deny = [{"n": 50, "proto": "6", "allow": False, "cidr": "0.0.0.0/0", "from": 22, "to": 22}]
     assert _exposure(_posture_doc(perm, deny))[0][0] == "latent-open"
+
+
+def test_outbound_fix_keeps_ipv6_destinations_it_revokes_v6_for():
+    d = _posture_doc({"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "IpRanges": [{"CidrIp": "10.0.0.0/8"}]}, [])
+    g = d["regions"]["eu-west-1"]["snapshot"]["groups"]["sg-1"]
+    g["egress"] = [sg_review._rule({"IpProtocol": "-1", "IpRanges": [{"CidrIp": "0.0.0.0/0"}],
+                                    "Ipv6Ranges": [{"CidrIpv6": "::/0"}]})]
+    seen = {"eni-1": {("6", 443): {"52.218.48.10": 30, "2600:1f18::10": 5}}}
+    (fit,) = [i for i in sg_review.posture_findings(d, egress_seen=seen, lab=lambda ip: {"cat": "aws"})
+              if i["key"] == "egress-fit"]
+    assert "CidrIpv6=::/0" in fit["cli"]  # the open rule is revoked for IPv6 too
+    assert "authorize-security-group-egress" in fit["cli"] and "CidrIpv6=2600:1f18::10/128" in fit["cli"]
