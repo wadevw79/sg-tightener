@@ -11,6 +11,8 @@ import sg_review
 import sg_review as sg_flows
 import sg_review_demo as demo_sg
 from sg_tightener import collapse_ips_to_cidrs
+import sg_ipintel
+import sg_review_demo
 
 NOW = datetime(2026, 11, 20, 17, 30, tzinfo=timezone.utc).timestamp()
 
@@ -1299,3 +1301,24 @@ def test_an_hour_read_before_groups_were_batched_is_read_again_only_where_groups
     (new,) = many["chunks"]
     assert new["g50"] == 1 and any(r[2] == "eni-55" for r in new["rows"])
     assert missing(many) == missing(few)
+
+
+def test_org_page_is_written_as_utf8_whatever_the_locale(monkeypatch, tmp_path):
+    import pathlib
+
+    real = pathlib.Path.write_text
+
+    def cp1252_locale(self, data, encoding=None, *a, **k):  # what a Windows code page does with no encoding
+        return real(self, data, encoding or "cp1252", *a, **k)
+
+    monkeypatch.setattr(pathlib.Path, "write_text", cp1252_locale)
+    monkeypatch.setattr(sg_review, "_session", lambda profile: object())
+    monkeypatch.setattr(sg_review, "org_accounts", lambda sess, ou: [
+        {"Id": sg_review_demo.ACCOUNT, "Name": "main", "Status": "ACTIVE"}])
+    monkeypatch.setattr(sg_review, "_assume", lambda *a, **k: object())
+    monkeypatch.setattr(sg_review, "plan_read", lambda *a, **k: [])
+    sg_review.save(sg_review_demo.build_doc(sg_review_demo.ACCOUNT, time.time(), 7))
+    out = tmp_path / "org"
+    sg_review.main(["--data-dir", str(sg_ipintel.DATA_DIR), "org", "--regions", sg_review_demo.REGION, "--offline",
+                    "--yes", "--out-dir", str(out)])  # fmt: skip
+    assert "main" in (out / "index.html").read_text(encoding="utf-8")
