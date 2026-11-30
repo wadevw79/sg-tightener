@@ -3238,6 +3238,9 @@ class Console:
                 raise ConsoleError(400, "direction is in or out, and source is required")
             if rule[1] == "-1":
                 rule = (rule[0], "-1", -1, -1, rule[4])
+            elif rule[1] in ("icmp", "icmpv6") and rule[3] == 65535:  # the review's spelling (inverse of hit_key)
+                # shortcut: (0, 65535) is read as all types, not type 0 with every code; fine for echo reply's one code
+                rule = (rule[0], rule[1], -1 if rule[2] == 0 else rule[2], -1, rule[4])
             changes.append((_need(c, "group"), c.get("op"), rule, str(r.get("description") or "")))
         if not changes:
             raise ConsoleError(400, "no change given")

@@ -989,3 +989,19 @@ def test_the_apply_preview_finds_evidence_under_the_reviews_own_rule_spelling(tm
     rm = next(c for c in p["changes"] if c["op"] == "remove")
     assert rm["evidence"]["lost"] == ["10.30.0.9"] and p["summary"]["at_risk"] == 1
     assert rm["flows"] == 12, "the apply order's flow-log hits are found too"
+
+
+def test_tightening_an_icmp_all_types_rule_removes_the_old_rule(tmp_path, monkeypatch, _data_dir):
+    import sg_db
+
+    perm = {"IpProtocol": "icmp", "FromPort": -1, "ToPort": -1, "IpRanges": [{"CidrIp": "10.0.0.0/8"}]}
+    con = _console(tmp_path, perm)
+    v = _verdict(perm)
+    monkeypatch.setattr(con, "verdicts", lambda a, r="": {"read": True, "days": 30, "rules": [v]})
+    res = con.tighten({"account": ACCOUNT, "region": REGION, "keys": [v["key"]]})
+    st = sg_db.Store(tmp_path / "sg.db")
+    try:
+        req = st._request(res["id"])
+    finally:
+        st.close()
+    assert any(c["op"] == "remove" for c in req["changes"]), req["changes"]
