@@ -3279,7 +3279,7 @@ def active_verdict(ctx, src: str, a: dict) -> dict | None:
                       f"{flows:,} flows" + (f", by {rules[0]}" if rules else "") + ".",
             "action": "Narrow that rule to the sources that need it (Rules, and what to change), or remove it.",
             "rule": rules[0] if rules else "", "target": f"{_port_label(proto, port)} to {ctx.where(eni)}",
-            "wanted": False}  # fmt: skip
+            "eni": eni, "wanted": False}  # fmt: skip
 
 
 def needs_attention(ctx, verdicts: dict, let_in: dict) -> list[dict]:
@@ -3296,11 +3296,13 @@ def needs_attention(ctx, verdicts: dict, let_in: dict) -> list[dict]:
             who = (f"{v['event']['group']}@{v['event']['t']}" if v["key"] == "changed"
                    else src if v["key"] in ("internal", "moved", "internal-scan", "stopped")
                    else lb.get("provider") or lb["name"])  # fmt: skip
-            key = (kind, v["key"], who, (ctx.where(tgt[0]), tgt[1], tgt[2]) if tgt else v.get("target"))
+            region = (ctx.enis.get(tgt[0] if tgt else v.get("eni")) or {}).get("region", "")
+            key = (kind, v["key"], who, (ctx.where(tgt[0]), tgt[1], tgt[2]) if tgt else v.get("target"), region)
             it = items.get(key)
             if it is None:
                 it = items[key] = {**{k: v[k] for k in ("key", "sev", "label", "title", "reason", "action")},
                                    "kind": kind, "name": lb["name"], "cat": lb["cat"], "group": lb.get("group", ""),
+                                   "region": region,
                                    "srcs": [], "flows": 0, "first": None, "last": None,
                                    "target": "" if v["key"] == "internal-scan" else
                                    f"{_port_label(tgt[1], tgt[2])} to {ctx.where(tgt[0])}" if tgt else v.get("target", ""),
@@ -5335,10 +5337,19 @@ def push_hub(sess, account: str, findings: list[dict], regions: Sequence[str] = 
     before = {scope.split("/", 1)[1] for scope in (state.get("securityhub") or {}) if scope.startswith(account + "/")}
     total = {"sent": 0, "failed": 0, "archived": 0, "errors": []}
     for region in sorted(set(grouped) | before | set(regions)):
-        todo = sg_securityhub.plan(grouped.get(region, []), state, f"{account}/{region}", now)
+        scope = f"{account}/{region}"
+        prev = (state.get("securityhub") or {}).get(scope)
+        todo = sg_securityhub.plan(grouped.get(region, []), state, scope, now)
         if not todo:
             continue
-        res = sg_securityhub.send(sess, region, todo)
+        try:
+            res = sg_securityhub.send(sess, region, todo)
+        except Exception as exc:  # one region failing must not stop the others
+            if prev is None:  # not sent: keep the last state, so what is gone is still archived next time
+                state["securityhub"].pop(scope, None)
+            else:
+                state["securityhub"][scope] = prev
+            res = {"sent": 0, "failed": len(todo), "errors": [f"{region}: {describe_error(exc)}"]}
         total["archived"] += sum(1 for f in todo if f["RecordState"] == "ARCHIVED")
         for k in ("sent", "failed", "errors"):
             total[k] += res[k]

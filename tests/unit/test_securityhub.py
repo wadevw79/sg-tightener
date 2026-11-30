@@ -11,6 +11,7 @@ import sg_review_demo
 import sg_securityhub as hub
 import dataclasses
 import sg_ou_report
+import sg_securityhub
 
 NOW = "2026-11-21T10:00:00.000Z"
 
@@ -133,3 +134,35 @@ def test_a_failed_send_keeps_the_state_so_the_gone_finding_is_archived_later(tmp
     sess.fail = False
     sg_ou_report.send_to_securityhub([], {ACCT: sess}, state, [REGION])
     assert _states(sess) == ["ARCHIVED"]
+
+
+def test_needs_attention_findings_go_to_the_targets_region(tor_list):
+    rep = sg_review.build(sg_review_demo.build_doc(sg_review_demo.ACCOUNT, time.time(), 7), "1w",
+                          internal=sg_review_demo.INTERNAL)
+    assert rep["attention"] and all(it["region"] == sg_review_demo.REGION for it in rep["attention"])
+    fs = [f for f in sg_review.hub_findings(sg_review_demo.ACCOUNT, rep, "2026-11-21T10:00:00.000Z")
+          if f["ProductFields"].get("sg-tightener/kind") in ("refused", "active")]
+    assert fs and all(f["ProductArn"].split(":")[3] == sg_review_demo.REGION for f in fs)
+
+
+def test_one_regions_failure_does_not_stop_the_push(tmp_path, monkeypatch):
+    monkeypatch.setattr(sg_review, "_dir", lambda: tmp_path)
+    acct = "123456789012"
+    fs = [sg_securityhub.to_asff(acct, r, "k", "high", "T", "d", generator="g") for r in ("eu-west-1", "us-west-2")]
+
+    class Hub:
+        def __init__(self, region):
+            self.region = region
+
+        def batch_import_findings(self, Findings):
+            if self.region == "eu-west-1":
+                raise RuntimeError("AccessDenied")
+            return {"SuccessCount": len(Findings), "FailedCount": 0}
+
+    class Sess:
+        def client(self, _svc, region_name):
+            return Hub(region_name)
+
+    res = sg_review.push_hub(Sess(), acct, fs)
+    assert res["sent"] == 1 and res["failed"] == 1
+    assert any("eu-west-1" in e and "AccessDenied" in e for e in res["errors"])
