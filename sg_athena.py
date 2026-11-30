@@ -260,7 +260,7 @@ def detail_sql(cfg: dict, account: str, region: str, log_format: str | None, vpc
     return (f"SELECT {src} AS src, {dst} AS dst, interface_id AS eni, CAST({num('protocol')} AS VARCHAR) AS proto,"
             f" {port} AS dport, action{dir_col}, COUNT(*) AS flows, SUM({num('bytes')}) AS bytes,"
             f" SUM({rst}) AS resets"
-            f" FROM `{cfg['database']}`.`{cfg['table']}`"
+            f" FROM \"{cfg['database']}\".\"{cfg['table']}\""
             f" WHERE {' AND '.join(where)} AND {src} IS NOT NULL AND {dst} IS NOT NULL"
             f" GROUP BY 1, 2, 3, 4, 5, 6{group_dir} ORDER BY flows DESC LIMIT {ROW_CAP}")  # fmt: skip
 
@@ -287,7 +287,7 @@ def egress_sql(cfg: dict, account: str, region: str, log_format: str | None, vpc
     else:
         return None
     return (f"SELECT {src} AS src, {dst} AS dst, interface_id AS eni, CAST({num('protocol')} AS VARCHAR) AS proto,"
-            f" {num('dstport')} AS dport, COUNT(*) AS flows FROM `{cfg['database']}`.`{cfg['table']}`"
+            f" {num('dstport')} AS dport, COUNT(*) AS flows FROM \"{cfg['database']}\".\"{cfg['table']}\""
             f" WHERE {' AND '.join(where)} AND {src} IS NOT NULL AND {dst} IS NOT NULL"
             f" GROUP BY 1, 2, 3, 4, 5 LIMIT {ROW_CAP}")  # fmt: skip
 
@@ -341,7 +341,7 @@ def test(cfg: dict, account: str = "", region: str = "") -> dict:
     t0 = time.time()
     now = int(time.time()) // 3600 * 3600
     acct, reg = account or cfg["account"], region or cfg["region"]
-    sql = (f"SELECT COUNT(*) AS flows FROM `{cfg['database']}`.`{cfg['table']}` WHERE aws_account_id = {_q(acct)}"
+    sql = (f"SELECT COUNT(*) AS flows FROM \"{cfg['database']}\".\"{cfg['table']}\" WHERE aws_account_id = {_q(acct)}"
            f" AND aws_region = {_q(reg)} AND {_partitions(cfg, now - 3600, now)}")  # fmt: skip
     try:
         rows, nbytes, status = run(cfg, sql, wait=120)

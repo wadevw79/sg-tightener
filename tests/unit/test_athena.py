@@ -162,3 +162,22 @@ def test_a_missing_table_is_a_failed_read_not_an_empty_one(monkeypatch):
     assert sg_athena.test(ATHENA_CFG)["ok"] is False
     got, _, status = sg_athena.run(ATHENA_CFG, "SELECT 1", client=_FailedAthena("NoSuchKey: gone"))
     assert got == [] and status == "Complete"
+
+
+def test_athena_select_queries_quote_identifiers_with_double_quotes(monkeypatch):
+    s, e = 1795413600, 1795417200
+    fmt = sg_review.DEFAULT_FORMAT + " ${tcp-flags} ${flow-direction}"
+    for sql in (sg_athena.detail_sql(ATHENA_CFG, "222233334444", "eu-west-1", fmt, ["10.0.0.0/16"], s, e),
+                sg_athena.egress_sql(ATHENA_CFG, "222233334444", "eu-west-1", fmt, ["10.0.0.0/16"], s, e)):  # fmt: skip
+        assert "`" not in sql and 'FROM "vpc_flow_logs"."flow_logs"' in sql
+
+    class Seen(_FailedAthena):
+        def start_query_execution(self, **kw):
+            self.sql = kw["QueryString"]
+            return {"QueryExecutionId": "q1"}
+
+    fake = Seen("boom")
+    monkeypatch.setattr(sg_athena, "_client", lambda cfg: fake)
+    sg_athena.test(ATHENA_CFG)
+    assert "`" not in fake.sql and 'FROM "vpc_flow_logs"."flow_logs"' in fake.sql
+    assert "`vpc_flow_logs`.`flow_logs`" in sg_athena.ddl(ATHENA_CFG), "DDL keeps backticks"
