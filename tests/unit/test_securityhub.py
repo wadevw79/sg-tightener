@@ -122,3 +122,14 @@ def test_a_region_whose_scan_failed_keeps_its_findings_open(tmp_path):
     # a clean run then archives it: the state was kept
     sg_ou_report.send_to_securityhub([], {ACCT: sess}, state, [REGION], [])
     assert _states(sess) == ["ARCHIVED"]
+
+
+def test_a_failed_send_keeps_the_state_so_the_gone_finding_is_archived_later(tmp_path):
+    state, sess = str(tmp_path / "s.json"), FakeSession()
+    sg_ou_report.send_to_securityhub([_row()], {ACCT: sess}, state, [REGION])
+    sess.calls.clear()
+    sess.fail = True
+    sg_ou_report.send_to_securityhub([], {ACCT: sess}, state, [REGION])
+    sess.fail = False
+    sg_ou_report.send_to_securityhub([], {ACCT: sess}, state, [REGION])
+    assert _states(sess) == ["ARCHIVED"]
