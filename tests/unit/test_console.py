@@ -1005,3 +1005,30 @@ def test_tightening_an_icmp_all_types_rule_removes_the_old_rule(tmp_path, monkey
     finally:
         st.close()
     assert any(c["op"] == "remove" for c in req["changes"]), req["changes"]
+
+
+# ------------------------------------------------------------------------------------- the POST routes
+def test_no_dict_in_the_console_repeats_a_constant_key():
+    import ast
+    from pathlib import Path
+
+    tree = ast.parse(Path(__file__).resolve().parents[2].joinpath("sg_console.py").read_text(encoding="utf-8"))
+    dupes = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Dict):
+            keys = [k.value for k in node.keys if isinstance(k, ast.Constant)]
+            dupes += [(node.lineno, k) for k in set(keys) if keys.count(k) > 1]
+    assert dupes == []
+
+
+def test_tighten_over_http_proposes_and_prefs_have_their_own_path(console):
+    p = console["port"]
+    status, out, _ = _req(p, "POST", "/api/tighten", {"account": "111122223333", "region": "eu-west-1"})
+    assert status == 409 and "read" in out["error"], "the Tighten button reaches Console.tighten"
+    status, prefs, _ = _req(p, "GET", "/api/tighten-prefs")
+    assert status == 200 and "defaults" in prefs
+    status, saved, _ = _req(p, "POST", "/api/tighten-prefs", {})
+    assert status == 200 and "defaults" in saved
+    import sg_console
+
+    assert "/api/tighten-prefs" in sg_console.ACTION_NAMES
