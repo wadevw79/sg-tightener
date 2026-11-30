@@ -1470,7 +1470,8 @@ class InterfaceIndex:
                      does not own ``dst``: it is the SENDING side's copy of
                      the connection (an egress record in a format without
                      flow-direction) and says nothing about who received it;
-    * ``unknown``    no interface owns ``dst`` (deleted, another account);
+    * ``unknown``    no interface owns ``dst`` (deleted, another account), or
+                     the recorded ``iface`` no longer exists;
     * ``ambiguous``  no ``iface`` was recorded and interfaces in more than
                      one VPC use the address (VPCs with overlapping ranges).
 
@@ -1523,6 +1524,8 @@ class InterfaceIndex:
         if iface and iface in self.by_id:
             eni = self.by_id[iface]
             return (eni, "ok") if dst and self.owns(eni, dst) else (None, "not-owner")
+        if iface:  # recorded but gone (deleted): its old traffic is not the address's new owner's
+            return None, "unknown"
         owners = self.owners(dst)
         if not owners:
             return None, "unknown"

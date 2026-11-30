@@ -883,3 +883,12 @@ def test_one_unreadable_s3_object_fails_the_read():
 
     with pytest.raises(RuntimeError, match="1 of 20"):
         list(sg_tightener.iter_s3_flow_log_lines(S3(), "b", "", t - dt.timedelta(hours=1), t + dt.timedelta(hours=1)))
+
+
+def test_a_deleted_interface_is_not_credited_to_the_ips_new_owner():
+    import sg_tightener
+
+    index = sg_tightener.InterfaceIndex([{"NetworkInterfaceId": "eni-new", "PrivateIpAddress": "10.0.0.5",
+                                          "VpcId": "vpc-1", "Groups": [{"GroupId": "sg-new"}]}])  # fmt: skip
+    assert index.resolve("10.0.0.5", "eni-old") == (None, "unknown")
+    assert index.resolve("10.0.0.5")[1] == "ok", "no interface recorded: the owner of the address"
