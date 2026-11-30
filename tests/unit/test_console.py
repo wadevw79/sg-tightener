@@ -459,8 +459,6 @@ def test_a_port_range_narrows_to_the_ports_seen():
 
 
 def test_a_report_answers_from_its_last_rows_while_an_account_is_being_read(tmp_path, monkeypatch):
-    import os
-
     import sg_review
 
     read_at = {"1": time.time()}
