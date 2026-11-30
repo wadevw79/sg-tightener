@@ -262,3 +262,13 @@ def test_outbound_fix_keeps_ipv6_destinations_it_revokes_v6_for():
               if i["key"] == "egress-fit"]
     assert "CidrIpv6=::/0" in fit["cli"]  # the open rule is revoked for IPv6 too
     assert "authorize-security-group-egress" in fit["cli"] and "CidrIpv6=2600:1f18::10/128" in fit["cli"]
+
+
+def test_icmp_type_and_code_are_kept_in_commands():
+    assert sg_review._perm_arg("1", 8, 0, "0.0.0.0/0") == "IpProtocol=icmp,FromPort=8,ToPort=0,IpRanges=[{CidrIp=0.0.0.0/0}]"
+    assert "FromPort=128,ToPort=0" in sg_review._perm_arg("icmpv6", 128, 0, "::/0")
+    # the review's own spelling of "all": _rule turns -1 into 0..65535
+    echo_any = sg_review._rule({"IpProtocol": "icmp", "FromPort": 8, "ToPort": -1})
+    assert ",FromPort=8,ToPort=-1," in sg_review._perm_arg(echo_any["proto"], echo_any["from"], echo_any["to"], "1.2.3.4/32")
+    every = sg_review._rule({"IpProtocol": "icmp", "FromPort": -1, "ToPort": -1})
+    assert ",FromPort=-1,ToPort=-1," in sg_review._perm_arg(every["proto"], every["from"], every["to"], "1.2.3.4/32")

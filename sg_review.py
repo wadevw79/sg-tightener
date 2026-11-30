@@ -3591,7 +3591,12 @@ def _pt_item(area, key, sev, label, title, reason, action, region, name, cli="",
 
 def _perm_arg(proto: str, lo: int, hi: int, cidr: str = "", ref: str = "") -> str:
     p = {"6": "tcp", "17": "udp", "1": "icmp", "58": "icmpv6"}.get(str(proto), str(proto))
-    ports = "" if p == "-1" else f",FromPort={lo if p in ('tcp', 'udp') else -1},ToPort={hi if p in ('tcp', 'udp') else -1}"
+    if p in ("icmp", "icmpv6"):  # ICMP type and code; _rule spells "any" as 0..65535
+        # shortcut: type 0 with any code reads as all ICMP (_rule cannot tell them apart), fine until _rule keeps -1
+        lo, hi = (-1, -1) if (lo, hi) == (0, 65535) else (lo, -1 if hi == 65535 else hi)
+    elif p not in ("tcp", "udp"):
+        lo = hi = -1
+    ports = "" if p == "-1" else f",FromPort={lo},ToPort={hi}"
     if ref:
         src = f",UserIdGroupPairs=[{{GroupId={ref}}}]"
     elif ":" in cidr:
@@ -3599,6 +3604,11 @@ def _perm_arg(proto: str, lo: int, hi: int, cidr: str = "", ref: str = "") -> st
     else:
         src = f",IpRanges=[{{CidrIp={cidr}}}]"
     return f"IpProtocol={p}{ports}{src}"
+
+
+def _seen_ports(proto, port: int) -> tuple[int, int]:
+    """The port range to authorise for a port seen in flow logs: a flow log's port is no ICMP type, so all ICMP."""
+    return (port, port) if str(proto) in ("6", "17", "tcp", "udp") else (0, 65535)
 
 
 def db_exec(cmd: str, reason: str) -> str:
@@ -3959,7 +3969,7 @@ def _egress_items(region, gid, g, mine, enis, groups, egress_seen, lab) -> list[
     desc = "; ".join(f"{PROTO_NAME.get(str(p), p)} {port} to {', '.join(c[:3])}{' …' if len(c) > 3 else ''}"
                      for p, port, c, _ in rules[:6])  # fmt: skip
     cli = "\n".join(db_exec(f"aws ec2 authorize-security-group-egress --region {region} --group-id {gid} --ip-permissions "
-                            f"'{_perm_arg(str(p), port, port, c)}'", "sg_review: outbound fitted to what was seen")
+                            f"'{_perm_arg(str(p), *_seen_ports(p, port), c)}'", "sg_review: outbound fitted to what was seen")
                     for p, port, cs, _ in rules for c in cs)  # fmt: skip
     for r in open_all:
         for c in [*(r.get("cidrs") or []), *(r.get("cidrs6") or [])]:
@@ -6002,7 +6012,7 @@ def egress_fixes(doc: dict, names: list | None = None) -> dict:
                               reason="sg_review: outbound narrowed to what is used")
                   if (cidr or ref) else "")  # fmt: skip
         add = [db_exec(f"aws ec2 authorize-security-group-egress --region {r['region']} --group-id {r['group']} "
-                       f"--ip-permissions '{_perm_arg({'tcp': '6', 'udp': '17'}.get(u['proto'], u['proto']), u['port'], u['port'], c)}'",
+                       f"--ip-permissions '{_perm_arg({'tcp': '6', 'udp': '17'}.get(u['proto'], u['proto']), *_seen_ports(u['proto'], u['port']), c)}'",
                        "sg_review: outbound narrowed to what is used")
                for u in should for c in u["cidrs"]]  # fmt: skip
         if should:
