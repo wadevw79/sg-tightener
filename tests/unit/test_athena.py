@@ -181,3 +181,12 @@ def test_athena_select_queries_quote_identifiers_with_double_quotes(monkeypatch)
     sg_athena.test(ATHENA_CFG)
     assert "`" not in fake.sql and 'FROM "vpc_flow_logs"."flow_logs"' in fake.sql
     assert "`vpc_flow_logs`.`flow_logs`" in sg_athena.ddl(ATHENA_CFG), "DDL keeps backticks"
+
+
+def test_athena_plain_text_table_declares_every_column_a_string():
+    plain = sg_athena.ddl({**ATHENA_CFG, "layout": "plain"}, sg_review.DEFAULT_FORMAT)
+    cols = plain.split("(\n  ", 1)[1].split("\n)", 1)[0].split(",\n  ")
+    assert cols and all(c.endswith(" string") for c in cols), cols
+    assert "`end` string" in plain and "`dstport` string" in plain
+    hive = sg_athena.ddl(ATHENA_CFG)
+    assert "`end` bigint" in hive and "`tcp_flags` int" in hive, "Parquet keeps its types"

@@ -166,7 +166,9 @@ def ddl(cfg: dict, log_format: str | None = None) -> str:
         stored = "STORED AS PARQUET"
     else:
         fields = sg_review.fields_of(log_format)
-        cols = ",\n  ".join(f"`{f}` {FIELDS_PARQUET.get(f, 'string')}" for f in fields)
+        # every text column is a string: the queries read numbers with TRY_CAST(NULLIF(col, '-')), since a
+        # skipped field is '-'. A table created by an older version (int/bigint columns) should be re-created.
+        cols = ",\n  ".join(f"`{f}` string" for f in fields)
         tmpl = (location(cfg) + "${aws_account_id}/vpcflowlogs/${aws_region}/${year}/${month}/${day}"
                 + ("/${hour}" if hourly else ""))  # fmt: skip
         stored = "ROW FORMAT DELIMITED FIELDS TERMINATED BY ' '\nSTORED AS TEXTFILE"
